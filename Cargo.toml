@@ -1,0 +1,26 @@
+[package]
+name = "avd-manager"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust GUI Android Virtual Device (AVD) manager with embedded gRPC viewport"
+repository = "https://github.com/AaronW-BE/avd-manager"
+homepage = "https://github.com/AaronW-BE/avd-manager"
+license-file = "LICENSE"
+
+[dependencies]
+eframe = "0.31"
+egui = "0.31"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+tonic = "0.12"
+prost = "0.13"
+anyhow = "1"
+chrono = "0.4"
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[build-dependencies]
+tonic-build = "0.12"
+protoc-bin-vendored = "3"

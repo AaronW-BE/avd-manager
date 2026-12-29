@@ -1,0 +1,93 @@
+AVD Manager Source-Available Non-Commercial & No-Redistribution License
+Copyright (c) 2026 AaronW-BE. All Rights Reserved.
+
+==============================================================================
+ENGLISH
+==============================================================================
+
+1. Grant of Limited Personal License
+   Subject to full compliance with this License, the copyright holder grants
+   you a limited, non-exclusive, non-transferable, revocable license to view,
+   clone, compile, and execute this software and its source code solely for
+   personal, non-commercial study, research, and local testing purposes.
+
+2. Prohibited Uses
+   Without prior explicit written permission from the copyright holder
+   (AaronW-BE), you may NOT:
+   (a) Commercial Use: Use this software, its source code, or any compiled
+       binary or derivative work for any commercial purpose, including but not
+       limited to profit-generating products, internal enterprise/company
+       operations, paid services, SaaS hosting, consulting, or monetization.
+   (b) Redistribution: Copy, publish, re-upload, mirror, sublicense, lease,
+       sell, distribute, or otherwise redistribute this software, its source
+       code, or any compiled binaries (whether original or modified) to any
+       third party, publicly or privately.
+
+3. Derivative Works
+   You may modify the source code locally for your own permitted personal
+   non-commercial use only. Any modified version remains strictly subject to
+   all restrictions in Section 2 and may NOT be redistributed or used
+   commercially.
+
+4. Intellectual Property & Reservation of Rights
+   All rights, title, and interest in and to the software and source code
+   (including all copyright and intellectual property rights) remain
+   exclusively with the copyright holder. No rights are granted by implication,
+   estoppel, or otherwise except as expressly stated herein.
+
+5. Disclaimer of Warranty & Limitation of Liability
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL
+   THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY,
+   WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF
+   OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+6. Termination
+   Any violation of this License automatically terminates your rights under it.
+   Upon termination, you must immediately cease using and destroy all copies
+   of the software and source code in your possession.
+
+For commercial licensing or redistribution inquiries, please contact the
+copyright holder via https://github.com/AaronW-BE/avd-manager.
+
+==============================================================================
+中文说明（与英文条款具有同等约束力；如有歧义以英文原文为准）
+==============================================================================
+
+版权所有 (c) 2026 AaronW-BE。保留所有权利。
+
+1. 有限个人许可
+   在严格遵守本协议全部条款的前提下，版权持有人授予您一项有限的、非排他的、
+   不可转让且可撤销的许可：仅限用于个人非商业性质的学习、研究与本地测试，
+   可查看、克隆、编译及在本地运行本软件及其源代码。
+
+2. 明确禁止的行为
+   未经版权持有人（AaronW-BE）事先书面许可，严禁：
+   (a) 任何商业用途：不得将本软件、源代码、编译后的二进制文件或任何衍生作品
+       用于盈利性产品、企业/公司内部生产运营、付费服务、SaaS 托管、咨询或
+       其他任何形式的商业化用途。
+   (b) 任何形式的分发：不得以公开或私下方式向任何第三方复制、转载、重新上传、
+       镜像、再许可、出租、出售、传播或私自分发本软件的源代码或二进制文件
+       （无论是否经过修改）。
+
+3. 衍生作品
+   您仅可在许可范围内的个人非商业用途下于本地修改源代码。任何修改版本仍
+   完全受第 2 条全部限制约束，不得商用亦不得向外分发。
+
+4. 权利保留
+   本软件及源代码的全部知识产权与所有权均归版权持有人专属所有。除本协议
+   明确授予的有限权利外，未授予任何其他明示或默示许可。
+
+5. 免责声明与责任限制
+   本软件按“原样”提供，不附带任何明示或默示担保（包括但不限于适销性、特定
+   用途适用性及不侵权担保）。在任何情况下，版权持有人均不对因使用或无法使用
+   本软件而导致的任何直接或间接损失承担责任。
+
+6. 许可终止
+   若您违反本协议任何条款，您的许可将自动终止，并须立即停止使用且销毁所持
+   有的全部软件及源代码副本。
+
+如需商业授权或分发许可，请通过 https://github.com/AaronW-BE/avd-manager
+联系版权持有人。
