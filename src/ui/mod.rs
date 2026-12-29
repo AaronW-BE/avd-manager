@@ -1,4 +1,5 @@
 mod inspector;
+mod modals;
 mod sidebar;
 pub mod theme;
 mod viewport;
@@ -10,6 +11,7 @@ use crate::sdk::{AvdInfo, SdkEnv};
 use crate::snapshot::{self, SnapshotInfo};
 use chrono::Local;
 use eframe::egui;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -20,12 +22,91 @@ pub enum InspectorTab {
     DebugTools,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewportMode {
+    Single,
+    MultiGrid,
+}
+
+pub struct ViewportSession {
+    pub stream: GrpcStreamHandle,
+    pub screen_tex: Option<egui::TextureHandle>,
+    pub last_frame_seq: Option<u32>,
+    pub last_fps: f32,
+    pub is_dragging_touch: bool,
+}
+
+pub struct EditAvdModalState {
+    pub original_name: String,
+    pub new_name: String,
+    pub display_name: String,
+    pub width: String,
+    pub height: String,
+    pub density: String,
+    pub initial_orientation: String,
+    pub show_device_frame: bool,
+    pub window_scale: f32,
+    pub cpu_cores: String,
+    pub ram_mb: String,
+    pub vm_heap_mb: String,
+    pub data_partition: String,
+    pub sdcard_size: String,
+    pub gpu_mode: String,
+    pub fast_boot: bool,
+    pub keyboard: bool,
+    pub camera_front: String,
+    pub camera_back: String,
+    pub network_speed: String,
+    pub network_latency: String,
+    pub is_running: bool,
+    pub error: Option<String>,
+}
+
+impl EditAvdModalState {
+    pub fn from_avd(avd: &AvdInfo) -> Self {
+        Self {
+            original_name: avd.name.clone(),
+            new_name: avd.name.clone(),
+            display_name: avd.display_name.clone(),
+            width: avd.width.to_string(),
+            height: avd.height.to_string(),
+            density: avd.density.to_string(),
+            initial_orientation: avd.initial_orientation.clone(),
+            show_device_frame: avd.show_device_frame,
+            window_scale: avd.window_scale,
+            cpu_cores: avd.cpu_cores.to_string(),
+            ram_mb: avd.ram_mb.to_string(),
+            vm_heap_mb: avd.vm_heap_mb.to_string(),
+            data_partition: avd.data_partition.clone(),
+            sdcard_size: avd.sdcard_size.clone(),
+            gpu_mode: avd.gpu_mode.clone(),
+            fast_boot: avd.fast_boot,
+            keyboard: avd.keyboard,
+            camera_front: avd.camera_front.clone(),
+            camera_back: avd.camera_back.clone(),
+            network_speed: avd.network_speed.clone(),
+            network_latency: avd.network_latency.clone(),
+            is_running: avd.running.is_some(),
+            error: None,
+        }
+    }
+}
+
+pub struct CloneAvdModalState {
+    pub source_name: String,
+    pub new_name: String,
+    pub include_snapshots: bool,
+    pub error: Option<String>,
+}
+
 pub enum AppEvent {
     Log(String),
     RefreshAvds,
     RefreshSnapshots,
+    SelectAvd(String),
     EmulatorLogLoaded(String),
     TaskFinished { label: String, ok: bool },
+    StopFinished { avd_name: String, ok: bool },
 }
 
 pub struct DisplayForm {
@@ -67,20 +148,25 @@ pub struct AvdManagerApp {
     pub display_form: Option<DisplayForm>,
     pub high_dpi_fix: bool,
 
-    // Embedded viewport state
-    pub stream: Option<GrpcStreamHandle>,
-    pub screen_tex: Option<egui::TextureHandle>,
-    pub last_frame_seq: Option<u32>,
-    pub last_fps: f32,
-    pub is_dragging_touch: bool,
-    pub viewport_focused: bool,
+    // Multi-AVD embedded viewport state
+    pub sessions: BTreeMap<String, ViewportSession>,
+    pub focused_avd: Option<String>,
+    pub viewport_mode: ViewportMode,
+    pub multi_grid_columns: usize,
+    pub sync_broadcast_input: bool,
+    pub stopping_avds: BTreeSet<String>,
+
+    // Layout state
+    pub show_left_sidebar: bool,
+    pub show_right_inspector: bool,
 
     // Modals & UI helpers
     pub show_create_modal: bool,
     pub create_profile_idx: usize,
     pub confirm_delete_avd: Option<String>,
+    pub edit_modal: Option<EditAvdModalState>,
+    pub clone_modal: Option<CloneAvdModalState>,
     pub busy_task: Option<String>,
-    pub stopping_avd: Option<String>,
 
     // Logs
     pub action_logs: Vec<String>,
@@ -111,17 +197,20 @@ impl AvdManagerApp {
             inspector_tab: InspectorTab::Snapshots,
             display_form: None,
             high_dpi_fix,
-            stream: None,
-            screen_tex: None,
-            last_frame_seq: None,
-            last_fps: 0.0,
-            is_dragging_touch: false,
-            viewport_focused: false,
+            sessions: BTreeMap::new(),
+            focused_avd: None,
+            viewport_mode: ViewportMode::Single,
+            multi_grid_columns: 0,
+            sync_broadcast_input: false,
+            stopping_avds: BTreeSet::new(),
+            show_left_sidebar: true,
+            show_right_inspector: true,
             show_create_modal: false,
             create_profile_idx: 0,
             confirm_delete_avd: None,
+            edit_modal: None,
+            clone_modal: None,
             busy_task: None,
-            stopping_avd: None,
             action_logs: Vec::new(),
             emulator_log_view: String::new(),
             event_tx,
@@ -135,7 +224,7 @@ impl AvdManagerApp {
             app.avds.len()
         ));
         app.sync_selected_metadata();
-        app.sync_grpc_stream();
+        app.sync_grpc_streams();
         app
     }
 
@@ -153,6 +242,10 @@ impl AvdManagerApp {
         self.avds.iter().find(|a| a.name == name)
     }
 
+    pub fn running_avd_count(&self) -> usize {
+        self.avds.iter().filter(|a| a.running.is_some()).count()
+    }
+
     pub fn refresh_avds(&mut self) {
         self.avds = self.sdk.scan_avds();
         if let Some(sel) = &self.selected_avd {
@@ -164,7 +257,7 @@ impl AvdManagerApp {
         }
         self.high_dpi_fix = avd::get_high_dpi_fix(&self.sdk);
         self.sync_selected_metadata();
-        self.sync_grpc_stream();
+        self.sync_grpc_streams();
     }
 
     pub fn sync_selected_metadata(&mut self) {
@@ -184,65 +277,89 @@ impl AvdManagerApp {
         }
     }
 
-    pub fn sync_grpc_stream(&mut self) {
-        let Some(avd) = self.selected_avd_info().cloned() else {
-            self.stream = None;
-            self.screen_tex = None;
-            self.last_frame_seq = None;
-            return;
-        };
+    pub fn sync_grpc_streams(&mut self) {
+        let mut active_names = BTreeSet::new();
+        let mut connect_logs = Vec::new();
 
-        let target = if self.stopping_avd.as_deref() == Some(avd.name.as_str()) {
-            None
-        } else {
-            avd.running
-                .as_ref()
-                .and_then(|r| r.grpc_port.map(|port| (port, r.grpc_token.clone())))
-        };
-
-        match target {
-            Some((port, token)) => {
-                let already_connected = self
-                    .stream
-                    .as_ref()
-                    .map(|s| s.avd_name == avd.name && s.port == port)
-                    .unwrap_or(false);
-                if !already_connected {
-                    self.screen_tex = None;
-                    self.last_frame_seq = None;
-                    self.last_fps = 0.0;
-                    self.stream = Some(GrpcStreamHandle::start(
-                        self.runtime.handle(),
-                        self.egui_ctx.clone(),
-                        avd.name.clone(),
-                        port,
-                        token,
-                        avd.width,
-                        avd.height,
-                    ));
-                    self.push_log(format!(
-                        "正在连接 {} 的内嵌画面流 (gRPC 127.0.0.1:{port})",
-                        avd.name
-                    ));
-                }
+        for avd in &self.avds {
+            if self.stopping_avds.contains(&avd.name) {
+                continue;
             }
-            None => {
-                if self.stream.is_some() {
-                    self.stream = None;
-                    self.screen_tex = None;
-                    self.last_frame_seq = None;
-                    self.last_fps = 0.0;
-                }
+            let Some(running) = &avd.running else {
+                continue;
+            };
+            let Some(port) = running.grpc_port else {
+                continue;
+            };
+            active_names.insert(avd.name.clone());
+
+            let already_connected = self
+                .sessions
+                .get(&avd.name)
+                .map(|s| s.stream.port == port)
+                .unwrap_or(false);
+
+            if !already_connected {
+                let handle = GrpcStreamHandle::start(
+                    self.runtime.handle(),
+                    self.egui_ctx.clone(),
+                    avd.name.clone(),
+                    port,
+                    running.grpc_token.clone(),
+                    avd.width,
+                    avd.height,
+                );
+                self.sessions.insert(
+                    avd.name.clone(),
+                    ViewportSession {
+                        stream: handle,
+                        screen_tex: None,
+                        last_frame_seq: None,
+                        last_fps: 0.0,
+                        is_dragging_touch: false,
+                    },
+                );
+                connect_logs.push(format!(
+                    "正在连接 {} 的内嵌画面流 (gRPC 127.0.0.1:{port})",
+                    avd.name
+                ));
+            }
+        }
+
+        for msg in connect_logs {
+            self.push_log(msg);
+        }
+
+        // Remove sessions that stopped or are stopping.
+        self.sessions.retain(|name, session| {
+            let keep = active_names.contains(name);
+            if !keep {
+                session.stream.stop();
+            }
+            keep
+        });
+
+        // Clear stale focus.
+        if let Some(focused) = &self.focused_avd {
+            if !self.sessions.contains_key(focused) {
+                self.focused_avd = None;
             }
         }
     }
 
     pub fn launch_avd(&mut self, opts: StartOptions) {
-        let Some(avd) = self.selected_avd_info().cloned() else {
+        let Some(name) = self.selected_avd.clone() else {
             return;
         };
-        if self.stopping_avd.is_some() {
-            self.push_log("虚拟机正在停止中，请等待停止完成后再启动");
+        self.launch_avd_by_name(&name, opts);
+    }
+
+    pub fn launch_avd_by_name(&mut self, avd_name: &str, opts: StartOptions) {
+        let Some(avd) = self.avds.iter().find(|a| a.name == avd_name).cloned() else {
+            return;
+        };
+        if self.stopping_avds.contains(avd_name) {
+            self.push_log(format!("{avd_name} 正在停止中，请等待停止完成后再启动"));
             return;
         }
         if avd.running.is_some() {
@@ -250,7 +367,7 @@ impl AvdManagerApp {
             return;
         }
         let mode = if opts.embedded_headless {
-            "嵌入无窗口模式"
+            "嵌入隐藏窗口模式"
         } else {
             "独立窗口模式"
         };
@@ -269,57 +386,60 @@ impl AvdManagerApp {
 
         match avd::start_avd(&self.sdk, &avd.name, &opts) {
             Ok(pid) => {
-                self.push_log(format!("模拟器进程已启动 (PID: {pid})，等待 gRPC 就绪..."));
+                self.push_log(format!(
+                    "{} 模拟器进程已启动 (PID: {pid})，等待 gRPC 就绪...",
+                    avd.name
+                ));
                 self.last_poll = Instant::now() - Duration::from_secs(10);
             }
             Err(e) => {
-                self.push_log(format!("启动失败: {e}"));
+                self.push_log(format!("启动 {} 失败: {e}", avd.name));
             }
         }
     }
 
-    pub fn stop_selected_avd(&mut self) {
-        if self.stopping_avd.is_some() {
+    pub fn stop_avd_by_name(&mut self, avd_name: &str) {
+        if self.stopping_avds.contains(avd_name) {
             return;
         }
-        let Some(avd) = self.selected_avd_info().cloned() else {
+        let Some(avd) = self.avds.iter().find(|a| a.name == avd_name).cloned() else {
             return;
         };
         let Some(running) = avd.running.clone() else {
             return;
         };
-        // Detach and stop the gRPC stream first so it does not keep reconnecting or race shutdown.
-        if let Some(stream) = self.stream.take() {
-            stream.stop();
-        }
-        self.screen_tex = None;
-        self.last_frame_seq = None;
-        self.last_fps = 0.0;
-        self.is_dragging_touch = false;
-        self.viewport_focused = false;
 
+        // Detach and stop only this AVD's gRPC stream so other running VMs stay live.
+        if let Some(session) = self.sessions.remove(avd_name) {
+            session.stream.stop();
+        }
+        if self.focused_avd.as_deref() == Some(avd_name) {
+            self.focused_avd = None;
+        }
+
+        let name = avd.name.clone();
         let sdk = self.sdk.clone();
         let tx = self.event_tx.clone();
         let ctx = self.egui_ctx.clone();
-        self.stopping_avd = Some(avd.name.clone());
-        self.busy_task = Some(format!("正在停止 {}...", avd.name));
-        self.push_log(format!("正在停止 {} (PID {})...", avd.name, running.pid));
+        self.stopping_avds.insert(name.clone());
+        self.busy_task = Some(format!("正在停止 {name}..."));
+        self.push_log(format!("正在停止 {name} (PID {})...", running.pid));
         self.runtime.spawn(async move {
             let res = tokio::task::spawn_blocking(move || avd::stop_avd_via_adb(&sdk, &running))
                 .await
                 .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")));
             match res {
                 Ok(msg) => {
-                    let _ = tx.send(AppEvent::Log(msg));
-                    let _ = tx.send(AppEvent::TaskFinished {
-                        label: "停止完成".into(),
+                    let _ = tx.send(AppEvent::Log(format!("[{name}] {msg}")));
+                    let _ = tx.send(AppEvent::StopFinished {
+                        avd_name: name,
                         ok: true,
                     });
                 }
                 Err(e) => {
-                    let _ = tx.send(AppEvent::Log(format!("停止失败: {e}")));
-                    let _ = tx.send(AppEvent::TaskFinished {
-                        label: "停止失败".into(),
+                    let _ = tx.send(AppEvent::Log(format!("[{name}] 停止失败: {e}")));
+                    let _ = tx.send(AppEvent::StopFinished {
+                        avd_name: name,
                         ok: false,
                     });
                 }
@@ -327,6 +447,45 @@ impl AvdManagerApp {
             let _ = tx.send(AppEvent::RefreshAvds);
             ctx.request_repaint();
         });
+    }
+
+    pub fn stop_all_running_avds(&mut self) {
+        let names: Vec<String> = self
+            .avds
+            .iter()
+            .filter(|a| a.running.is_some() && !self.stopping_avds.contains(&a.name))
+            .map(|a| a.name.clone())
+            .collect();
+        for name in names {
+            self.stop_avd_by_name(&name);
+        }
+    }
+
+    pub fn open_edit_modal(&mut self, avd_name: &str) {
+        if let Some(avd) = self.avds.iter().find(|a| a.name == avd_name) {
+            self.edit_modal = Some(EditAvdModalState::from_avd(avd));
+        }
+    }
+
+    pub fn open_clone_modal(&mut self, avd_name: &str) {
+        if self.avds.iter().any(|a| a.name == avd_name) {
+            let mut candidate = format!("{avd_name}_copy");
+            let mut idx = 2u32;
+            while self
+                .avds
+                .iter()
+                .any(|a| a.name.eq_ignore_ascii_case(&candidate))
+            {
+                candidate = format!("{avd_name}_copy{idx}");
+                idx += 1;
+            }
+            self.clone_modal = Some(CloneAvdModalState {
+                source_name: avd_name.to_string(),
+                new_name: candidate,
+                include_snapshots: false,
+                error: None,
+            });
+        }
     }
 
     pub fn install_apk_path(&mut self, apk_path: PathBuf) {
@@ -384,14 +543,27 @@ impl AvdManagerApp {
                         self.snapshots = snapshot::list_snapshots(&avd.avd_dir);
                     }
                 }
+                AppEvent::SelectAvd(name) => {
+                    self.selected_avd = Some(name);
+                    self.display_form = None;
+                    self.sync_selected_metadata();
+                }
                 AppEvent::EmulatorLogLoaded(content) => {
                     self.emulator_log_view = content;
                 }
                 AppEvent::TaskFinished { label, ok } => {
                     self.busy_task = None;
-                    self.stopping_avd = None;
                     if !ok {
                         self.push_log(format!("任务异常结束: {label}"));
+                    }
+                }
+                AppEvent::StopFinished { avd_name, ok } => {
+                    self.stopping_avds.remove(&avd_name);
+                    if self.stopping_avds.is_empty() {
+                        self.busy_task = None;
+                    }
+                    if !ok {
+                        self.push_log(format!("停止任务异常结束: {avd_name}"));
                     }
                 }
             }
@@ -430,39 +602,53 @@ impl eframe::App for AvdManagerApp {
         if self.last_poll.elapsed() >= Duration::from_secs(2) {
             self.last_poll = Instant::now();
             self.avds = self.sdk.scan_avds();
-            self.sync_grpc_stream();
+            self.sync_grpc_streams();
         }
         ctx.request_repaint_after(Duration::from_secs(2));
 
+        // Sidebar toggle shortcuts (Ctrl+B for left sidebar, Ctrl+I for right inspector)
+        if !ctx.wants_keyboard_input() {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) {
+                self.show_left_sidebar = !self.show_left_sidebar;
+            }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::I)) {
+                self.show_right_inspector = !self.show_right_inspector;
+            }
+        }
+
         // Left sidebar: AVD list & lifecycle actions
-        egui::SidePanel::left("avd_sidebar")
-            .resizable(true)
-            .default_width(268.0)
-            .width_range(230.0..=340.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::BG_PANEL)
-                    .inner_margin(egui::Margin::ZERO),
-            )
-            .show(ctx, |ui| {
-                sidebar::show(self, ui);
-            });
+        if self.show_left_sidebar {
+            egui::SidePanel::left("avd_sidebar")
+                .resizable(true)
+                .default_width(268.0)
+                .width_range(230.0..=340.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::BG_PANEL)
+                        .inner_margin(egui::Margin::ZERO),
+                )
+                .show(ctx, |ui| {
+                    sidebar::show(self, ui);
+                });
+        }
 
         // Right inspector: Snapshots / Display & Config / Debug tools
-        egui::SidePanel::right("avd_inspector")
-            .resizable(true)
-            .default_width(390.0)
-            .width_range(330.0..=500.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::BG_PANEL)
-                    .inner_margin(egui::Margin::ZERO),
-            )
-            .show(ctx, |ui| {
-                inspector::show(self, ui);
-            });
+        if self.show_right_inspector {
+            egui::SidePanel::right("avd_inspector")
+                .resizable(true)
+                .default_width(370.0)
+                .width_range(310.0..=500.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::BG_PANEL)
+                        .inner_margin(egui::Margin::ZERO),
+                )
+                .show(ctx, |ui| {
+                    inspector::show(self, ui);
+                });
+        }
 
-        // Center viewport: Live embedded emulator screen
+        // Center viewport: Single or Multi-AVD live screen(s)
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -504,13 +690,13 @@ impl eframe::App for AvdManagerApp {
             painter.text(
                 card.center() + egui::vec2(0.0, 18.0),
                 egui::Align2::CENTER_CENTER,
-                "将通过 adb install -r 安装至当前运行中的虚拟机",
+                "将通过 adb install -r 安装至当前选中的运行中虚拟机",
                 egui::FontId::proportional(12.5),
                 theme::TEXT_SECONDARY,
             );
         }
 
-        // Create AVD modal
-        sidebar::show_modals(self, ctx);
+        // All modals (Create / Delete / Edit / Clone)
+        modals::show_all(self, ctx);
     }
 }

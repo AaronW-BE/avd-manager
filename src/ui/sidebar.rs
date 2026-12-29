@@ -1,8 +1,9 @@
-use crate::avd::{self, AVD_PROFILES};
-use crate::ui::{theme, AppEvent, AvdManagerApp};
+use crate::ui::{theme, AvdManagerApp};
 use eframe::egui;
 
 pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
+    let running_count = app.running_avd_count();
+
     // Unified 48px header bar
     theme::panel_header(ui, |ui| {
         ui.label(
@@ -11,14 +12,31 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
                 .strong()
                 .color(theme::TEXT_PRIMARY),
         );
-        theme::status_pill(
-            ui,
-            &format!("{} 台", app.avds.len()),
-            theme::TEXT_SECONDARY,
-            theme::BG_CARD,
-            None,
-        );
+        if running_count > 0 {
+            theme::status_pill(
+                ui,
+                &format!("{running_count} 运行中"),
+                theme::ACCENT_GREEN_LIGHT,
+                theme::ACCENT_GREEN_SOFT,
+                None,
+            );
+        } else {
+            theme::status_pill(
+                ui,
+                &format!("{} 台", app.avds.len()),
+                theme::TEXT_SECONDARY,
+                theme::BG_CARD,
+                None,
+            );
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add(theme::ghost_button("«"))
+                .on_hover_text("收起左侧栏 (Ctrl+B)")
+                .clicked()
+            {
+                app.show_left_sidebar = false;
+            }
             if ui.add(theme::ghost_button("刷新")).clicked() {
                 app.refresh_avds();
                 app.push_log("已刷新 AVD 列表");
@@ -27,7 +45,7 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
     });
 
     // Reserve footer space (including body frame's 24px vertical padding) so footer never clips
-    let footer_height = 168.0;
+    let footer_height = 204.0;
     let body_outer_h = (ui.available_height() - footer_height).max(80.0);
     let body_inner_h = (body_outer_h - 24.0).max(56.0);
 
@@ -89,6 +107,7 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
                     for avd in &app.avds {
                         let is_selected = app.selected_avd.as_deref() == Some(avd.name.as_str());
                         let is_running = avd.running.is_some();
+                        let is_stopping = app.stopping_avds.contains(&avd.name);
 
                         let card_id = ui.make_persistent_id(("avd_card", &avd.name));
                         let is_hovered = ui
@@ -122,7 +141,13 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
                                         egui::vec2(12.0, 12.0),
                                         egui::Sense::hover(),
                                     );
-                                    if is_running {
+                                    if is_stopping {
+                                        ui.painter().circle_filled(
+                                            dot_rect.center(),
+                                            3.5,
+                                            theme::ACCENT_AMBER_LIGHT,
+                                        );
+                                    } else if is_running {
                                         ui.painter().circle_filled(
                                             dot_rect.center(),
                                             6.0,
@@ -141,17 +166,36 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
                                         );
                                     }
 
-                                    ui.label(
-                                        egui::RichText::new(&avd.name)
-                                            .strong()
-                                            .size(13.5)
-                                            .color(theme::TEXT_PRIMARY),
+                                    let title_w = (ui.available_width() - 62.0).max(60.0);
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(title_w, 20.0),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.set_clip_rect(ui.max_rect());
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(avd.title())
+                                                        .strong()
+                                                        .size(13.5)
+                                                        .color(theme::TEXT_PRIMARY),
+                                                )
+                                                .truncate(),
+                                            );
+                                        },
                                     );
 
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if is_running {
+                                            if is_stopping {
+                                                theme::status_pill(
+                                                    ui,
+                                                    "停止中",
+                                                    theme::ACCENT_AMBER_LIGHT,
+                                                    theme::ACCENT_AMBER_SOFT,
+                                                    None,
+                                                );
+                                            } else if is_running {
                                                 theme::status_pill(
                                                     ui,
                                                     "在线",
@@ -173,13 +217,15 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
                                 });
 
                                 ui.add_space(4.0);
+                                let meta_line = if avd.title() != avd.name {
+                                    format!("{} · {} · {}", avd.name, avd.target, avd.abi)
+                                } else {
+                                    format!("{} · {} · {}", avd.target, avd.abi, avd.device_name)
+                                };
                                 ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} · {} · {}",
-                                        avd.target, avd.abi, avd.device_name
-                                    ))
-                                    .size(11.5)
-                                    .color(theme::TEXT_SECONDARY),
+                                    egui::RichText::new(meta_line)
+                                        .size(11.5)
+                                        .color(theme::TEXT_SECONDARY),
                                 );
                                 ui.label(
                                     egui::RichText::new(format!(
@@ -220,7 +266,8 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
                             .interact(card_resp.response.rect, card_id, egui::Sense::click())
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .on_hover_text(format!(
-                                "ID: {}\nINI: {}",
+                                "显示名: {}\nID: {}\nINI: {}",
+                                avd.display_name,
                                 avd.id,
                                 avd.ini_path.display()
                             ));
@@ -234,7 +281,6 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
                         if app.selected_avd.as_deref() != Some(name.as_str()) {
                             app.selected_avd = Some(name);
                             app.sync_selected_metadata();
-                            app.sync_grpc_stream();
                         }
                     }
                 });
@@ -246,10 +292,12 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
         .fill(theme::BG_PANEL)
         .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
-            let can_delete = app
+            let selected_name = app.selected_avd.clone();
+            let is_selected_stopped = app
                 .selected_avd_info()
-                .map(|a| a.running.is_none())
+                .map(|a| a.running.is_none() && !app.stopping_avds.contains(&a.name))
                 .unwrap_or(false);
+            let has_selected = selected_name.is_some();
 
             if ui
                 .add_sized(
@@ -261,8 +309,42 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
                 app.show_create_modal = true;
             }
             ui.add_space(6.0);
+
+            ui.columns(2, |cols| {
+                let edit_btn = cols[0]
+                    .add_enabled_ui(has_selected, |ui| {
+                        ui.add_sized(
+                            [ui.available_width(), 30.0],
+                            theme::secondary_button("编辑配置"),
+                        )
+                    })
+                    .inner
+                    .on_hover_text("编辑虚拟机名称与分组配置");
+                if edit_btn.clicked() {
+                    if let Some(name) = &selected_name {
+                        app.open_edit_modal(name);
+                    }
+                }
+
+                let clone_btn = cols[1]
+                    .add_enabled_ui(is_selected_stopped, |ui| {
+                        ui.add_sized(
+                            [ui.available_width(), 30.0],
+                            theme::secondary_button("复制 AVD"),
+                        )
+                    })
+                    .inner
+                    .on_disabled_hover_text("请先停止该虚拟机后再复制");
+                if clone_btn.clicked() {
+                    if let Some(name) = &selected_name {
+                        app.open_clone_modal(name);
+                    }
+                }
+            });
+
+            ui.add_space(6.0);
             if ui
-                .add_enabled_ui(can_delete, |ui| {
+                .add_enabled_ui(is_selected_stopped, |ui| {
                     ui.add_sized(
                         [ui.available_width(), 30.0],
                         theme::danger_soft_button("删除选中 AVD"),
@@ -271,7 +353,7 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
                 .inner
                 .clicked()
             {
-                app.confirm_delete_avd = app.selected_avd.clone();
+                app.confirm_delete_avd = selected_name;
             }
 
             ui.add_space(8.0);
@@ -296,167 +378,4 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
             )
             .on_hover_text(&avd_str);
         });
-}
-
-pub fn show_modals(app: &mut AvdManagerApp, ctx: &egui::Context) {
-    if app.show_create_modal {
-        let mut open = true;
-        egui::Window::new("新建 AVD 虚拟机")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.set_min_width(360.0);
-                ui.label(
-                    egui::RichText::new("选择设备模板（通过 android CLI 自动创建）：")
-                        .size(12.5)
-                        .color(theme::TEXT_SECONDARY),
-                );
-                ui.add_space(8.0);
-                for (idx, (id, label)) in AVD_PROFILES.iter().enumerate() {
-                    let selected = app.create_profile_idx == idx;
-                    let frame_resp = egui::Frame::new()
-                        .fill(if selected {
-                            theme::BG_CARD_SELECTED
-                        } else {
-                            theme::BG_INPUT
-                        })
-                        .stroke(egui::Stroke::new(
-                            1.0_f32,
-                            if selected {
-                                theme::BORDER_ACCENT
-                            } else {
-                                theme::BORDER_SUBTLE
-                            },
-                        ))
-                        .corner_radius(egui::CornerRadius::same(8))
-                        .inner_margin(egui::Margin::symmetric(10, 8))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.radio_value(
-                                &mut app.create_profile_idx,
-                                idx,
-                                format!("{label}  ·  {id}"),
-                            );
-                        });
-                    if frame_resp.response.interact(egui::Sense::click()).clicked() {
-                        app.create_profile_idx = idx;
-                    }
-                    ui.add_space(4.0);
-                }
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(
-                        "提示：若对应系统镜像尚未下载，首次创建会下载约 1.8 GB 镜像。",
-                    )
-                    .size(11.5)
-                    .color(theme::TEXT_MUTED),
-                );
-                ui.add_space(12.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(theme::primary_button("立即创建")).clicked() {
-                        let profile = AVD_PROFILES[app.create_profile_idx].0.to_string();
-                        let sdk = app.sdk.clone();
-                        let tx = app.event_tx.clone();
-                        let ctx = app.egui_ctx.clone();
-                        app.busy_task = Some(format!("正在创建 AVD ({profile})"));
-                        app.push_log(format!("开始创建 AVD: {profile}"));
-                        app.show_create_modal = false;
-                        app.runtime.spawn(async move {
-                            let res = tokio::task::spawn_blocking(move || {
-                                avd::create_avd(&sdk, &profile)
-                            })
-                            .await
-                            .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")));
-                            match res {
-                                Ok(msg) => {
-                                    let _ = tx.send(AppEvent::Log(format!("创建成功: {msg}")));
-                                    let _ = tx.send(AppEvent::TaskFinished {
-                                        label: "创建 AVD 完成".into(),
-                                        ok: true,
-                                    });
-                                }
-                                Err(e) => {
-                                    let _ = tx.send(AppEvent::Log(format!("{e}")));
-                                    let _ = tx.send(AppEvent::TaskFinished {
-                                        label: "创建 AVD 失败".into(),
-                                        ok: false,
-                                    });
-                                }
-                            }
-                            let _ = tx.send(AppEvent::RefreshAvds);
-                            ctx.request_repaint();
-                        });
-                    }
-                    if ui.add(theme::ghost_button("取消")).clicked() {
-                        app.show_create_modal = false;
-                    }
-                });
-            });
-        if !open {
-            app.show_create_modal = false;
-        }
-    }
-
-    if let Some(target_name) = app.confirm_delete_avd.clone() {
-        let mut keep_open = true;
-        egui::Window::new("确认删除 AVD")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .open(&mut keep_open)
-            .show(ctx, |ui| {
-                ui.set_min_width(340.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "确定要永久删除虚拟机 “{target_name}” 及其所有快照数据吗？此操作无法撤销。"
-                    ))
-                    .size(13.0)
-                    .color(theme::TEXT_SECONDARY),
-                );
-                ui.add_space(14.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(theme::danger_solid_button("确认删除")).clicked() {
-                        let sdk = app.sdk.clone();
-                        let tx = app.event_tx.clone();
-                        let ctx = app.egui_ctx.clone();
-                        let name = target_name.clone();
-                        app.busy_task = Some(format!("正在删除 {name}"));
-                        app.push_log(format!("开始删除 AVD: {name}"));
-                        app.confirm_delete_avd = None;
-                        app.runtime.spawn(async move {
-                            let res =
-                                tokio::task::spawn_blocking(move || avd::delete_avd(&sdk, &name))
-                                    .await
-                                    .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")));
-                            match res {
-                                Ok(msg) => {
-                                    let _ = tx.send(AppEvent::Log(msg));
-                                    let _ = tx.send(AppEvent::TaskFinished {
-                                        label: "删除完成".into(),
-                                        ok: true,
-                                    });
-                                }
-                                Err(e) => {
-                                    let _ = tx.send(AppEvent::Log(format!("{e}")));
-                                    let _ = tx.send(AppEvent::TaskFinished {
-                                        label: "删除失败".into(),
-                                        ok: false,
-                                    });
-                                }
-                            }
-                            let _ = tx.send(AppEvent::RefreshAvds);
-                            ctx.request_repaint();
-                        });
-                    }
-                    if ui.add(theme::ghost_button("取消")).clicked() {
-                        app.confirm_delete_avd = None;
-                    }
-                });
-            });
-        if !keep_open {
-            app.confirm_delete_avd = None;
-        }
-    }
 }

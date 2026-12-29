@@ -30,6 +30,7 @@ impl RunningEmulator {
 #[derive(Debug, Clone)]
 pub struct AvdInfo {
     pub name: String,
+    pub display_name: String,
     pub id: String,
     pub avd_dir: PathBuf,
     pub ini_path: PathBuf,
@@ -39,10 +40,35 @@ pub struct AvdInfo {
     pub width: u32,
     pub height: u32,
     pub density: u32,
+    pub initial_orientation: String,
+    pub cpu_cores: u32,
     pub ram_mb: u32,
+    pub vm_heap_mb: u32,
+    pub data_partition: String,
+    pub sdcard_size: String,
+    pub gpu_mode: String,
+    pub fast_boot: bool,
+    pub keyboard: bool,
+    pub camera_front: String,
+    pub camera_back: String,
+    pub network_speed: String,
+    pub network_latency: String,
     pub show_device_frame: bool,
     pub window_scale: f32,
     pub running: Option<RunningEmulator>,
+}
+
+impl AvdInfo {
+    /// Returns the human-friendly label shown in the UI (`avd.ini.displayname`),
+    /// falling back to the internal AVD ID/name when empty.
+    pub fn title(&self) -> &str {
+        let trimmed = self.display_name.trim();
+        if trimmed.is_empty() {
+            &self.name
+        } else {
+            trimmed
+        }
+    }
 }
 
 impl SdkEnv {
@@ -160,14 +186,60 @@ impl SdkEnv {
                 .cloned()
                 .unwrap_or_else(|| stem.to_string());
 
+            let display_name = config
+                .get("avd.ini.displayname")
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .unwrap_or_else(|| stem.to_string());
             let width = parse_u32(&config, "hw.lcd.width", 1080);
             let height = parse_u32(&config, "hw.lcd.height", 2400);
             let density = parse_u32(&config, "hw.lcd.density", 420);
+            let initial_orientation = config
+                .get("hw.initialOrientation")
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "portrait".to_string());
+            let cpu_cores = parse_u32(&config, "hw.cpu.ncore", 4);
             let ram_mb = parse_u32(&config, "hw.ramSize", 2048);
-            let show_device_frame = config
-                .get("showDeviceFrame")
-                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "yes" | "true" | "1"))
-                .unwrap_or(false);
+            let vm_heap_mb = parse_u32(&config, "vm.heapSize", 228);
+            let data_partition = config
+                .get("disk.dataPartition.size")
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "6G".to_string());
+            let sdcard_size = config
+                .get("sdcard.size")
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "512M".to_string());
+            let gpu_mode = config
+                .get("hw.gpu.mode")
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "auto".to_string());
+            let fast_boot = parse_bool(&config, "fastboot.forceFastBoot", true);
+            let keyboard = parse_bool(&config, "hw.keyboard", true);
+            let camera_front = config
+                .get("hw.camera.front")
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "emulated".to_string());
+            let camera_back = config
+                .get("hw.camera.back")
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "virtualscene".to_string());
+            let network_speed = config
+                .get("runtime.network.speed")
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "full".to_string());
+            let network_latency = config
+                .get("runtime.network.latency")
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "none".to_string());
+            let show_device_frame = parse_bool(&config, "showDeviceFrame", false);
             let window_scale = parse_window_scale(&user_ini);
 
             let matched_running = running.iter().find(|r| {
@@ -176,6 +248,7 @@ impl SdkEnv {
 
             avds.push(AvdInfo {
                 name: stem.to_string(),
+                display_name,
                 id,
                 avd_dir,
                 ini_path: path,
@@ -185,7 +258,19 @@ impl SdkEnv {
                 width,
                 height,
                 density,
+                initial_orientation,
+                cpu_cores,
                 ram_mb,
+                vm_heap_mb,
+                data_partition,
+                sdcard_size,
+                gpu_mode,
+                fast_boot,
+                keyboard,
+                camera_front,
+                camera_back,
+                network_speed,
+                network_latency,
                 show_device_frame,
                 window_scale,
                 running: matched_running.cloned(),
@@ -363,6 +448,12 @@ pub fn parse_window_scale(user_ini: &BTreeMap<String, String>) -> f32 {
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|&v| (0.15..=2.0).contains(&v))
         .unwrap_or(0.30)
+}
+
+fn parse_bool(map: &BTreeMap<String, String>, key: &str, default: bool) -> bool {
+    map.get(key)
+        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "yes" | "true" | "1"))
+        .unwrap_or(default)
 }
 
 fn parse_u32(map: &BTreeMap<String, String>, key: &str, default: u32) -> u32 {
@@ -563,5 +654,39 @@ grpc.token=abc123token
 
         let valid = parse_ini("window.scale = 0.45\n");
         assert!((parse_window_scale(&valid) - 0.45).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_avd_display_title_uses_display_name() {
+        let avd = AvdInfo {
+            name: "medium_phone".to_string(),
+            display_name: "Api_36 x64 中等屏幕".to_string(),
+            id: "medium_phone".to_string(),
+            avd_dir: PathBuf::from("medium_phone.avd"),
+            ini_path: PathBuf::from("medium_phone.ini"),
+            target: "android-36".to_string(),
+            abi: "x86_64".to_string(),
+            device_name: "medium_phone".to_string(),
+            width: 1080,
+            height: 2400,
+            density: 420,
+            initial_orientation: "portrait".to_string(),
+            cpu_cores: 4,
+            ram_mb: 2048,
+            vm_heap_mb: 228,
+            data_partition: "6G".to_string(),
+            sdcard_size: "512M".to_string(),
+            gpu_mode: "auto".to_string(),
+            fast_boot: true,
+            keyboard: true,
+            camera_front: "emulated".to_string(),
+            camera_back: "virtualscene".to_string(),
+            network_speed: "full".to_string(),
+            network_latency: "none".to_string(),
+            show_device_frame: false,
+            window_scale: 0.30,
+            running: None,
+        };
+        assert_eq!(avd.title(), "Api_36 x64 中等屏幕");
     }
 }

@@ -89,6 +89,7 @@ impl Default for GrpcSharedState {
 
 pub struct GrpcStreamHandle {
     pub port: u16,
+    #[allow(dead_code)]
     pub avd_name: String,
     #[allow(dead_code)]
     pub device_width: u32,

@@ -5,9 +5,9 @@ use crate::ui::{theme, AppEvent, AvdManagerApp, DisplayForm, InspectorTab};
 use eframe::egui;
 
 pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
-    // Unified 48px header bar with segmented tab control
+    // Unified 48px header bar with segmented tab control + collapse button
     theme::panel_header(ui, |ui| {
-        let track_w = ui.available_width();
+        let track_w = (ui.available_width() - 40.0).max(180.0);
         egui::Frame::new()
             .fill(theme::BG_DOCK)
             .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
@@ -38,13 +38,24 @@ pub fn show(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
                         })
                         .stroke(egui::Stroke::NONE)
                         .corner_radius(egui::CornerRadius::same(6))
-                        .min_size(egui::vec2(cols[idx].available_width(), 26.0));
+                        .min_size(egui::vec2(cols[idx].available_width(), 26.0))
+                        .wrap_mode(egui::TextWrapMode::Truncate);
                         if cols[idx].add(btn).clicked() {
                             app.inspector_tab = tab;
                         }
                     }
                 });
             });
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add(theme::ghost_button("»"))
+                .on_hover_text("收起右侧面板 (Ctrl+I)")
+                .clicked()
+            {
+                app.show_right_inspector = false;
+            }
+        });
     });
 
     egui::Frame::new()
@@ -67,7 +78,7 @@ fn show_snapshots_tab(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
     // New snapshot card
     theme::section_card(ui, Some("新建检查点"), |ui| {
         ui.horizontal(|ui| {
-            let input_w = (ui.available_width() - 122.0).max(120.0);
+            let input_w = (ui.available_width() - 144.0).max(100.0);
             ui.add(
                 egui::TextEdit::singleline(&mut app.new_snapshot_name)
                     .hint_text("例如 clean_state")
@@ -546,7 +557,8 @@ fn show_debug_tab(app: &mut AvdManagerApp, ui: &mut egui::Ui) {
                                 .color(theme::TEXT_MUTED),
                         )
                         .fill(egui::Color32::TRANSPARENT)
-                        .stroke(egui::Stroke::NONE),
+                        .stroke(egui::Stroke::NONE)
+                        .wrap_mode(egui::TextWrapMode::Truncate),
                     )
                     .clicked()
                 {

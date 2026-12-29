@@ -308,6 +308,7 @@ pub fn primary_button(label: &str) -> egui::Button<'static> {
     ))
     .corner_radius(egui::CornerRadius::same(7))
     .min_size(egui::vec2(0.0, 30.0))
+    .wrap_mode(egui::TextWrapMode::Extend)
 }
 
 pub fn success_button(label: &str) -> egui::Button<'static> {
@@ -323,6 +324,7 @@ pub fn success_button(label: &str) -> egui::Button<'static> {
     ))
     .corner_radius(egui::CornerRadius::same(7))
     .min_size(egui::vec2(0.0, 30.0))
+    .wrap_mode(egui::TextWrapMode::Extend)
 }
 
 pub fn danger_soft_button(label: &str) -> egui::Button<'static> {
@@ -338,6 +340,7 @@ pub fn danger_soft_button(label: &str) -> egui::Button<'static> {
     ))
     .corner_radius(egui::CornerRadius::same(7))
     .min_size(egui::vec2(0.0, 30.0))
+    .wrap_mode(egui::TextWrapMode::Extend)
 }
 
 pub fn danger_solid_button(label: &str) -> egui::Button<'static> {
@@ -350,6 +353,7 @@ pub fn danger_solid_button(label: &str) -> egui::Button<'static> {
     .stroke(egui::Stroke::new(1.0_f32, ACCENT_RED))
     .corner_radius(egui::CornerRadius::same(7))
     .min_size(egui::vec2(0.0, 30.0))
+    .wrap_mode(egui::TextWrapMode::Extend)
 }
 
 pub fn secondary_button(label: &str) -> egui::Button<'static> {
@@ -365,6 +369,7 @@ pub fn secondary_button(label: &str) -> egui::Button<'static> {
     ))
     .corner_radius(egui::CornerRadius::same(7))
     .min_size(egui::vec2(0.0, 28.0))
+    .wrap_mode(egui::TextWrapMode::Extend)
 }
 
 pub fn ghost_button(label: &str) -> egui::Button<'static> {
@@ -377,6 +382,7 @@ pub fn ghost_button(label: &str) -> egui::Button<'static> {
     .stroke(egui::Stroke::new(1.0_f32, BORDER_CARD))
     .corner_radius(egui::CornerRadius::same(7))
     .min_size(egui::vec2(0.0, 28.0))
+    .wrap_mode(egui::TextWrapMode::Extend)
 }
 
 pub fn dock_button(label: &str) -> egui::Button<'static> {
@@ -389,4 +395,5 @@ pub fn dock_button(label: &str) -> egui::Button<'static> {
     .stroke(egui::Stroke::NONE)
     .corner_radius(egui::CornerRadius::same(6))
     .min_size(egui::vec2(0.0, 28.0))
+    .wrap_mode(egui::TextWrapMode::Extend)
 }
