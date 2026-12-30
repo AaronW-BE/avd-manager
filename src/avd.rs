@@ -27,10 +27,16 @@ pub struct StartOptions {
 }
 
 pub fn hidden_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
-    let mut cmd = Command::new(program);
     #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd
+    {
+        let mut cmd = Command::new(program);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new(program)
+    }
 }
 
 pub fn start_avd(sdk: &SdkEnv, avd_name: &str, opts: &StartOptions) -> Result<u32> {
@@ -264,6 +270,7 @@ pub fn write_raw_config_ini(avd_dir: &Path, content: &str) -> Result<()> {
     fs::write(&path, content).with_context(|| format!("写入 {} 失败", path.display()))
 }
 
+#[cfg(windows)]
 const LAYERS_REG_PATH: &str = r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
 
 #[cfg(windows)]

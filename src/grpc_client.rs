@@ -6,6 +6,7 @@ use tonic::service::Interceptor;
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Request, Status};
 
+#[allow(clippy::result_large_err)]
 pub mod proto {
     tonic::include_proto!("android.emulation.control");
 }
@@ -335,7 +336,7 @@ async fn run_grpc_worker(
 async fn handle_input_command<T>(
     client: &mut EmulatorControllerClient<T>,
     cmd: InputCommand,
-) -> Result<(), Status>
+) -> Result<(), Box<Status>>
 where
     T: tonic::client::GrpcService<tonic::body::BoxBody> + Clone + Send + 'static,
     T::ResponseBody: tonic::codegen::Body<Data = tonic::codegen::Bytes> + Send + 'static,
@@ -556,7 +557,9 @@ mod tests {
                     let non_zero = img.image.iter().any(|&b| b != 0);
                     let non_black_rgb = img
                         .image
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .any(|px| px[0] > 0 || px[1] > 0 || px[2] > 0);
                     println!(
                         "[E2E] frame #{count}: {}x{}, seq={}, bytes={}, non_zero={non_zero}, non_black={non_black_rgb}, elapsed={:.0}ms",
@@ -581,7 +584,9 @@ mod tests {
         let (w1, h1, rgba1, seq1) = last_img.expect("did not receive any screenshot frame");
         assert!(
             rgba1
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|px| px[0] > 0 || px[1] > 0 || px[2] > 0),
             "received frame is completely black"
         );

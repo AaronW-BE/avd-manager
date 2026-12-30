@@ -106,6 +106,7 @@ impl SdkEnv {
         }
     }
 
+    #[cfg(windows)]
     pub fn qemu_exe(&self) -> PathBuf {
         let exe_name = if cfg!(windows) {
             "qemu-system-x86_64.exe"
